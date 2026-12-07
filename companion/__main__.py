@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         "robot_port": int(os.environ.get("COZMO_PORT", "5551")),
         "camera_color": _truthy(os.environ.get("CAMERA_COLOR", "0")),
         "dry_run": _truthy(os.environ.get("COZMO_DRY_RUN", "0")),
+        "charger_keep_awake": _truthy(os.environ.get("COZMO_CHARGER_KEEP_AWAKE", "0")),
         "ffmpeg": os.environ.get("FFMPEG_PATH", "ffmpeg"),
     }
     token = os.environ.get("COMPANION_TOKEN", "")

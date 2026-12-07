@@ -11,6 +11,7 @@ Each change that lands on `main` gets an entry and a version bump. See [CONTRIBU
 - Fetch `/v1/anims` from the Home Assistant coordinator only when `anim_count` is positive and changes.
 - Fix the `dashboards/cozmo.yaml` Link cubes card target to `button.cozmo_link_cubes`.
 - Pin the Cozmo AP BSSID, enable `autoconnect`, disable MAC randomization, raise `STALE_STATE_S` to `4.5` s, and auto-reconnect when Cozmo's AP returns after sleep.
+- Skip redundant ICMP pings while `RobotState` frames are fresh, suppress quiet AP-not-found tracebacks during background rejoins, use 2-packet ping probes, and add `COZMO_CHARGER_KEEP_AWAKE` to keep Cozmo awake on the charger even if `auto_sleep` is enabled.
 
 ## 0.2.1
 

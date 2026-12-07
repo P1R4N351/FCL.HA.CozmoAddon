@@ -241,3 +241,76 @@ def test_reconnect_loop_stays_asleep_during_initial_power_off_grace(monkeypatch)
     session._reconnect_loop()
     assert submitted == []
     assert session._sleeping is True
+def test_reconnect_loop_skips_ping_when_session_is_fresh(monkeypatch) -> None:
+    import time
+
+    session = RobotSession({"dry_run": False})
+    session._connected = True
+    session._last_state_ts = time.time()
+    submitted: list[str] = []
+    session.submit = lambda cmd, **_kw: submitted.append(cmd)
+    calls = 0
+
+    def fake_sleep(_sec: float) -> None:
+        nonlocal calls
+        if calls > 0:
+            session._stop.set()
+        calls += 1
+
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+    monkeypatch.setattr(
+        session,
+        "_robot_reachable",
+        lambda: (_ for _ in ()).throw(AssertionError("should not ping while state frames are fresh")),
+    )
+    session._reconnect_loop()
+    assert submitted == []
+
+
+def test_wifi_join_then_connect_and_quiet_absent_ap(monkeypatch) -> None:
+    import companion.wifi as wifi_mod
+
+    session = RobotSession({"ssid": "Cozmo_1234", "dry_run": False})
+    submitted: list[str] = []
+    session.submit = lambda cmd, **_kw: submitted.append(cmd)
+
+    monkeypatch.setattr(wifi_mod, "join_ap", lambda *_a, **_kw: (True, "joined"))
+    session._do_wifi_join(then_connect=True)
+    assert submitted == ["connect"]
+
+    submitted.clear()
+    monkeypatch.setattr(wifi_mod, "join_ap", lambda *_a, **_kw: (False, "Network 'Cozmo_1234' could not be found."))
+    session._do_wifi_join(then_connect=True)
+    assert submitted == []
+
+    with pytest.raises(RuntimeError, match="could not be found"):
+        session._do_wifi_join(then_connect=False)
+
+
+def test_auto_loop_charger_keep_awake_blocks_power_off_only_when_docked(monkeypatch) -> None:
+    import time
+
+    def run_once(*, docked: bool) -> list[str]:
+        session = RobotSession({"dry_run": False, "charger_keep_awake": True})
+        session._stop.clear()
+        session._connected = True
+        session._auto = False
+        session._auto_sleep = True
+        session._on_charger = docked
+        session._last_user = time.time() - 400.0
+        submitted: list[str] = []
+        session.submit = lambda cmd, **_kw: submitted.append(cmd)
+        calls = 0
+
+        def fake_sleep(_sec: float) -> None:
+            nonlocal calls
+            if calls > 0:
+                session._stop.set()
+            calls += 1
+
+        monkeypatch.setattr(time, "sleep", fake_sleep)
+        session._auto_loop()
+        return submitted
+
+    assert run_once(docked=True) == []
+    assert run_once(docked=False) == ["power_off"]

@@ -92,6 +92,7 @@ class RobotSession:
         self._personality = bool(settings.get("personality", True))
         self._auto = bool(settings.get("auto", False))
         self._auto_sleep = bool(settings.get("auto_sleep", False))
+        self._charger_keep_awake = bool(settings.get("charger_keep_awake", False))
         self._sleeping = False
         self._sleep_since = 0.0
         self._powering_off = False
@@ -249,12 +250,12 @@ class RobotSession:
         """ICMP the robot on the Cozmo interface. A miss means the AP join dropped."""
         host = self.settings.get("robot_host") or "172.31.1.1"  # NOSONAR S1313 Cozmo SDK address; COZMO_HOST overrides it
         iface = (self.settings.get("wifi_iface") or "").strip()
-        cmd = ["ping", "-c", "1", "-W", "1"]
+        cmd = ["ping", "-c", "2", "-W", "1"]
         if iface:
             cmd.extend(["-I", iface])
         cmd.append(host)
         try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, timeout=3)
+            proc = subprocess.run(cmd, check=False, capture_output=True, timeout=4)
         except (OSError, subprocess.TimeoutExpired):
             return False
         return proc.returncode == 0
@@ -291,8 +292,9 @@ class RobotSession:
                     self.submit("connect")
                 continue
             age = (time.time() - last_state) if last_state else None
+            wifi_ok = True if session_fresh(connected=connected, state_age_s=age) else self._robot_reachable()
             action = link_action(
-                wifi_ok=self._robot_reachable(),
+                wifi_ok=wifi_ok,
                 connected=connected,
                 state_age_s=age,
                 since_action_s=since,
@@ -302,8 +304,7 @@ class RobotSession:
             self._note_link_action()
             if action == "rejoin":
                 log.warning("Cozmo Wi-Fi is down — rejoining the access point")
-                self.submit("wifi_join")
-                self.submit("connect")
+                self.submit("wifi_join", then_connect=True)
             elif action == "reconnect":
                 log.warning("Cozmo link stale — reopening the session")
                 with self._lock:
@@ -359,7 +360,10 @@ class RobotSession:
                 busy = bool(getattr(cli, "robot_moving", False)) or bool(flags & 0x40)
                 busy = busy or bool(getattr(getattr(cli, "anim_controller", None), "playing_animation", False))
             with self._lock:
-                want_sleep = sleep_ready(
+                suppress_on_charger = self._charger_keep_awake and docked
+                want_sleep = (
+                    not suppress_on_charger
+                ) and sleep_ready(
                     enabled=self._auto_sleep,
                     idle_s=idle,
                     already=self._sleeping,
@@ -1228,6 +1232,7 @@ class RobotSession:
         ssid: Optional[str] = None,
         password: Optional[str] = None,
         iface: Optional[str] = None,
+        then_connect: bool = False,
     ) -> None:
         from .wifi import join_ap
 
@@ -1246,8 +1251,15 @@ class RobotSession:
         )
         with self._lock:
             self._last_error = None if ok else msg
-        if not ok:
-            raise RuntimeError(msg)
+        if ok:
+            if then_connect:
+                self.submit("connect")
+            return
+        lower = msg.lower()
+        if then_connect and ("could not be found" in lower or "no network with ssid" in lower):
+            log.debug("Cozmo AP not visible yet: %s", msg)
+            return
+        raise RuntimeError(msg)
 
     # --- event handlers ------------------------------------------------
 
